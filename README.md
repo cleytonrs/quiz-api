@@ -193,6 +193,36 @@ The property IDs below match the `[Trait("Property", ...)]` tags in `tests/QuizA
 | 12 | Repeat Attempt Preservation | K completions = K records on dashboard |
 | 13 | Guest Session Non-Association | Guest sessions have null userId and calculable results |
 
+## Deployment (live demo)
+
+The API runs on **Azure Container Apps** (Consumption plan, scales to zero) with an
+**Azure SQL Database** on the free offer (auto-pauses when the monthly free amount is used).
+The front end ([quiz-web](https://github.com/cleytonrs/quiz-web)) runs on **Azure Static Web Apps** (Free).
+
+- **CI/CD:** on every push to `main`, GitHub Actions builds and tests the solution, publishes the
+  Docker image to GitHub Container Registry and deploys it to Container Apps.
+- **No stored cloud credentials:** the pipeline signs in to Azure with OpenID Connect (federated credentials).
+- **Infrastructure:** [`deploy/azure-setup.sh`](deploy/azure-setup.sh) creates every resource from Azure Cloud Shell.
+- **Production configuration** comes from environment variables / Container Apps secrets:
+  `ConnectionStrings__DefaultConnection`, `Jwt__Key`, `Cors__FrontendUrl`,
+  `Database__MigrateOnStartup`, `Database__SeedSampleData` and `Swagger__Enabled`.
+- `GET /health` is a liveness endpoint that does not touch the database, so health probes
+  don't keep the serverless database awake.
+
+> The first request after a period of inactivity can take 30–60 seconds while the container
+> and the database resume.
+
+### Run with Docker
+
+```bash
+docker build -t quiz-api .
+docker run -p 8080:8080 \
+  -e ConnectionStrings__DefaultConnection="<connection string>" \
+  -e Jwt__Key="<at least 32 random characters>" \
+  -e Database__MigrateOnStartup=true \
+  quiz-api
+```
+
 ## License
 
 This project is licensed under the MIT License.
