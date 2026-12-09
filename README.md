@@ -1,6 +1,10 @@
 # Quiz App - Backend API
 
+[![CI](https://github.com/cleytonrs/quiz-api/actions/workflows/ci.yml/badge.svg)](https://github.com/cleytonrs/quiz-api/actions/workflows/ci.yml)
+
 REST API for a quiz application that allows users to practice programming knowledge through multiple-choice questions on various topics (HTML, CSS, JavaScript, Python, PHP, etc.).
+
+The Angular frontend that consumes this API lives in [quiz-web](https://github.com/cleytonrs/quiz-web).
 
 ## Technology Stack
 
@@ -70,7 +74,7 @@ The Angular frontend is allowed by default at `http://localhost:4200`:
 
 ### 1. Create the database
 
-From the `backend/src/QuizApp` directory:
+From the `src/QuizApp` directory:
 
 ```bash
 dotnet ef migrations add InitialCreate
@@ -91,7 +95,7 @@ Open in your browser: `https://localhost:7013/swagger`
 
 ## Running Tests
 
-From the `backend` directory:
+From the repository root:
 
 ```bash
 dotnet test
@@ -99,12 +103,12 @@ dotnet test
 
 Tests include:
 - **Unit tests** — Controllers, Services, Validators
-- **Property-based tests (FsCheck)** — 13 formal correctness properties
+- **Property-based tests (FsCheck)** — 10 correctness properties
 
 ## Project Structure
 
 ```
-backend/
+quiz-api/
 ├── QuizApp.sln
 ├── src/
 │   └── QuizApp/
@@ -173,6 +177,8 @@ backend/
 - **Duplicate Prevention** — Cannot answer the same question twice in a session
 
 ## Correctness Properties (Property-Based Tests)
+
+The property IDs below match the `[Trait("Property", ...)]` tags in `tests/QuizApp.Tests/PropertyTests`.
 
 | # | Property | Description |
 |---|----------|-------------|
