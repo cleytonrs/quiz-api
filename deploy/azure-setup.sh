@@ -13,6 +13,8 @@
 #
 # Prerequisite: the quiz-api image must already exist in GitHub Container Registry
 # (pushed by the CI on main) and the package must be public.
+#
+# Safe to re-run: resources that already exist are reused.
 # =============================================================================
 set -euo pipefail
 
@@ -20,7 +22,10 @@ set -euo pipefail
 GITHUB_OWNER="cleytonrs"
 API_REPO="quiz-api"
 WEB_REPO="quiz-web"
-LOCATION="eastus2"                       # Region with Static Web Apps + SQL free offer
+LOCATION="eastus2"                       # Resource group + Static Web Apps (limited regions)
+# Azure SQL + Container Apps: the first region that accepts new SQL servers is used
+# (new subscriptions are sometimes blocked in busy regions such as East US 2).
+SQL_LOCATION_CANDIDATES="centralus westus2 westus3 southcentralus northcentralus eastus canadacentral"
 RESOURCE_GROUP="rg-quiz-demo"
 SUFFIX="$(echo -n "$(az account show --query id -o tsv)" | md5sum | cut -c1-6)"
 SQL_SERVER="sql-quiz-${SUFFIX}"
@@ -37,7 +42,7 @@ TENANT_ID="$(az account show --query tenantId -o tsv)"
 
 echo "==> Registering resource providers (first run can take a few minutes)"
 az extension add --name containerapp --upgrade --only-show-errors
-for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.Sql Microsoft.Web; do
+for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.Sql Microsoft.Web Microsoft.CloudShell; do
   az provider register --namespace "$ns" --wait
 done
 
@@ -47,20 +52,44 @@ az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
 # ---- Azure SQL (free offer) ---------------------------------------------------
 echo "==> Azure SQL server + free database"
 SQL_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-20)Aa1!"
-az sql server create \
-  --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --location "$LOCATION" \
-  --admin-user "$SQL_ADMIN" --admin-password "$SQL_PASSWORD" --output none
+
+APP_LOCATION="$(az sql server show --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" \
+  --query location -o tsv 2>/dev/null || true)"
+
+if [[ -n "$APP_LOCATION" ]]; then
+  echo "    SQL server already exists in ${APP_LOCATION}; resetting its admin password"
+  az sql server update --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" \
+    --admin-password "$SQL_PASSWORD" --output none
+else
+  for candidate in $SQL_LOCATION_CANDIDATES; do
+    echo "    trying region ${candidate}..."
+    if az sql server create \
+        --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --location "$candidate" \
+        --admin-user "$SQL_ADMIN" --admin-password "$SQL_PASSWORD" --output none; then
+      APP_LOCATION="$candidate"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$APP_LOCATION" ]]; then
+  echo "!! No candidate region accepted a new SQL server. Edit SQL_LOCATION_CANDIDATES and re-run."
+  exit 1
+fi
+echo "    SQL server + Container Apps region: ${APP_LOCATION}"
 
 # Allow connections from Azure services (Container Apps) only
 az sql server firewall-rule create \
   --server "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" \
   --name AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 --output none
 
-az sql db create \
-  --server "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --name "$SQL_DB" \
-  --edition GeneralPurpose --compute-model Serverless --family Gen5 --capacity 2 \
-  --use-free-limit true --free-limit-exhaustion-behavior AutoPause \
-  --backup-storage-redundancy Local --output none
+if ! az sql db show --server "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --name "$SQL_DB" --output none 2>/dev/null; then
+  az sql db create \
+    --server "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --name "$SQL_DB" \
+    --edition GeneralPurpose --compute-model Serverless --family Gen5 --capacity 2 \
+    --use-free-limit true --free-limit-exhaustion-behavior AutoPause \
+    --backup-storage-redundancy Local --output none
+fi
 
 FREE="$(az sql db show --server "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --name "$SQL_DB" \
   --query "[useFreeLimit, freeLimitExhaustionBehavior]" -o tsv | tr '\n' ' ')"
@@ -76,16 +105,28 @@ JWT_KEY="$(openssl rand -base64 48)"
 
 # ---- Static Web Apps (Free) ---------------------------------------------------
 echo "==> Static Web Apps (Free) for ${WEB_REPO}"
-az staticwebapp create --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
-  --location "$LOCATION" --sku Free --output none
+if ! az staticwebapp show --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" --output none 2>/dev/null; then
+  az staticwebapp create --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
+    --location "$LOCATION" --sku Free --output none
+fi
 WEB_URL="https://$(az staticwebapp show --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" --query defaultHostname -o tsv)"
 
 # ---- Container Apps -----------------------------------------------------------
 echo "==> Container Apps environment (Consumption, log storage disabled)"
-az containerapp env create --name "$CA_ENV" --resource-group "$RESOURCE_GROUP" \
-  --location "$LOCATION" --logs-destination none --output none
+if ! az containerapp env show --name "$CA_ENV" --resource-group "$RESOURCE_GROUP" --output none 2>/dev/null; then
+  az containerapp env create --name "$CA_ENV" --resource-group "$RESOURCE_GROUP" \
+    --location "$APP_LOCATION" --logs-destination none --output none
+fi
 
 echo "==> Container app ${CA_APP} (scales to zero)"
+if az containerapp show --name "$CA_APP" --resource-group "$RESOURCE_GROUP" --output none 2>/dev/null; then
+  # Re-run: keep the app, refresh secrets (the SQL password was reset above)
+  az containerapp secret set --name "$CA_APP" --resource-group "$RESOURCE_GROUP" \
+    --secrets "db-connection=${CONNECTION_STRING}" "jwt-key=${JWT_KEY}" --output none
+  az containerapp revision restart --name "$CA_APP" --resource-group "$RESOURCE_GROUP" \
+    --revision "$(az containerapp show --name "$CA_APP" --resource-group "$RESOURCE_GROUP" \
+      --query properties.latestRevisionName -o tsv)" --output none
+else
 az containerapp create --name "$CA_APP" --resource-group "$RESOURCE_GROUP" \
   --environment "$CA_ENV" --image "$IMAGE" \
   --ingress external --target-port 8080 \
@@ -100,6 +141,7 @@ az containerapp create --name "$CA_APP" --resource-group "$RESOURCE_GROUP" \
     "Database__SeedSampleData=true" \
     "Swagger__Enabled=true" \
   --output none
+fi
 API_URL="https://$(az containerapp show --name "$CA_APP" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
 
 # ---- GitHub Actions OIDC ------------------------------------------------------
