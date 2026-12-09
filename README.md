@@ -2,6 +2,9 @@
 
 [![CI](https://github.com/cleytonrs/quiz-api/actions/workflows/ci.yml/badge.svg)](https://github.com/cleytonrs/quiz-api/actions/workflows/ci.yml)
 
+👉 **Live demo:** [quiz app](https://salmon-island-08ae0690f.3.azurestaticapps.net) · [API (Swagger)](https://quiz-api.victoriouswater-e6851186.centralus.azurecontainerapps.io/swagger)  
+_First load after inactivity may take 30–60 s while the serverless API and database wake up._
+
 REST API for a quiz application that allows users to practice programming knowledge through multiple-choice questions on various topics (HTML, CSS, JavaScript, Python, PHP, etc.).
 
 The Angular frontend that consumes this API lives in [quiz-web](https://github.com/cleytonrs/quiz-web).
