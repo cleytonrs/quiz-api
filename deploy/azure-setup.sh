@@ -28,7 +28,7 @@ LOCATION="eastus2"                       # Resource group + Static Web Apps (lim
 SQL_LOCATION_CANDIDATES="centralus westus2 westus3 southcentralus northcentralus eastus canadacentral"
 RESOURCE_GROUP="rg-quiz-demo"
 SUFFIX="$(echo -n "$(az account show --query id -o tsv)" | md5sum | cut -c1-6)"
-SQL_SERVER="sql-quiz-${SUFFIX}"
+SQL_SERVER_PREFIX="sql-quiz-${SUFFIX}"         # full name gets the region appended
 SQL_DB="quizdb"
 SQL_ADMIN="quizadmin"
 CA_ENV="cae-quiz-demo"
@@ -53,16 +53,19 @@ az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
 echo "==> Azure SQL server + free database"
 SQL_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-20)Aa1!"
 
-APP_LOCATION="$(az sql server show --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" \
-  --query location -o tsv 2>/dev/null || true)"
+# Reuse a server created by a previous run, if any
+read -r SQL_SERVER APP_LOCATION <<< "$(az sql server list --resource-group "$RESOURCE_GROUP" \
+  --query "[?starts_with(name, '${SQL_SERVER_PREFIX}')] | [0].[name, location]" -o tsv 2>/dev/null || true)"
 
-if [[ -n "$APP_LOCATION" ]]; then
+if [[ -n "${SQL_SERVER:-}" ]]; then
   echo "    SQL server already exists in ${APP_LOCATION}; resetting its admin password"
   az sql server update --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" \
     --admin-password "$SQL_PASSWORD" --output none
 else
   for candidate in $SQL_LOCATION_CANDIDATES; do
-    echo "    trying region ${candidate}..."
+    # A name is reserved in the region of a failed attempt, so each region gets its own name
+    SQL_SERVER="${SQL_SERVER_PREFIX}-${candidate}"
+    echo "    trying ${SQL_SERVER} in ${candidate}..."
     if az sql server create \
         --name "$SQL_SERVER" --resource-group "$RESOURCE_GROUP" --location "$candidate" \
         --admin-user "$SQL_ADMIN" --admin-password "$SQL_PASSWORD" --output none; then
@@ -72,7 +75,7 @@ else
   done
 fi
 
-if [[ -z "$APP_LOCATION" ]]; then
+if [[ -z "${APP_LOCATION:-}" ]]; then
   echo "!! No candidate region accepted a new SQL server. Edit SQL_LOCATION_CANDIDATES and re-run."
   exit 1
 fi
