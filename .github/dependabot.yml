@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # Major .NET versions are upgraded manually, from LTS to LTS (next one: .NET 12)
+      - dependency-name: "Microsoft.*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -12,8 +16,17 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # Keep the base images on the same .NET LTS version as the project
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      # One PR for all actions, so steps of the same action (e.g. codeql-action/init and
+      # codeql-action/analyze) are always updated together
+      github-actions:
+        patterns: ["*"]

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- Build ----
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore first to take advantage of Docker layer caching
@@ -12,7 +12,7 @@ COPY src/QuizApp/ src/QuizApp/
 RUN dotnet publish src/QuizApp/QuizApp.csproj -c Release -o /app/publish --no-restore
 
 # ---- Runtime ----
-FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
 # The .NET 8+ images listen on port 8080 and run as the non-root "app" user by default

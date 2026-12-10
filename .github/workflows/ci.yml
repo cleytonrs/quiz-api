@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
 
       - name: Restore
         run: dotnet restore QuizApp.sln
@@ -30,6 +30,15 @@ jobs:
 
       - name: Test
         run: dotnet test QuizApp.sln --no-build --configuration Release --verbosity normal
+
+      # Fails if the EF Core model changed without a migration (the app migrates on startup)
+      - name: Check EF Core migrations are up to date
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: |
+          dotnet tool install --global dotnet-ef --version "10.*"
+          dotnet ef migrations has-pending-model-changes \
+            --project src/QuizApp/QuizApp.csproj --configuration Release --no-build
 
   # Publishes the Docker image to GitHub Container Registry on every push to main.
   publish-image:
@@ -43,7 +52,7 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

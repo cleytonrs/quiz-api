@@ -13,7 +13,7 @@ The Angular frontend that consumes this API lives in [quiz-web](https://github.c
 
 | Layer | Technology |
 |-------|-----------|
-| Framework | .NET 9 / ASP.NET Core Web API |
+| Framework | .NET 10 (LTS) / ASP.NET Core Web API |
 | Database | SQL Server + Entity Framework Core |
 | Authentication | ASP.NET Core Identity + JWT Bearer |
 | Validation | FluentValidation |
@@ -22,7 +22,7 @@ The Angular frontend that consumes this API lives in [quiz-web](https://github.c
 
 ## Prerequisites
 
-- [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - [SQL Server](https://www.microsoft.com/sql-server) (LocalDB, Express, or Developer Edition)
 - [EF Core CLI Tools](https://learn.microsoft.com/ef/core/cli/dotnet)
 
