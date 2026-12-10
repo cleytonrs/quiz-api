@@ -80,6 +80,11 @@ jobs:
     if: vars.AZURE_CONTAINER_APP_NAME != ''
     runs-on: ubuntu-latest
     environment: production
+    # One deployment at a time: back-to-back pushes (e.g. merging several PRs) are queued
+    # instead of colliding with "ContainerAppOperationInProgress"
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write # OpenID Connect login to Azure (no stored credentials)
@@ -91,6 +96,23 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Changes made outside this workflow (portal, Cloud Shell) can still be provisioning
+      - name: Wait for running Container Apps operations
+        run: |
+          for attempt in $(seq 1 30); do
+            state=$(az containerapp show \
+              --name "${{ vars.AZURE_CONTAINER_APP_NAME }}" \
+              --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+              --query properties.provisioningState -o tsv)
+            if [ "$state" != "InProgress" ]; then
+              echo "Provisioning state: $state"
+              exit 0
+            fi
+            echo "Container app is still provisioning (attempt $attempt), waiting..."
+            sleep 10
+          done
+          echo "Container app is still provisioning after 5 minutes." && exit 1
 
       # The admin e-mail lives only in the ADMIN_EMAIL GitHub secret and in a Container Apps secret
       - name: Sync admin e-mail secret
