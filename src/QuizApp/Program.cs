@@ -213,7 +213,9 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup")
 // Swagger is always on in Development and can be enabled elsewhere with Swagger__Enabled=true.
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
-    app.UseSwagger();
+    // OpenAPI 3.1: the Swagger UI bundled with Swashbuckle rejects the default "3.0.4"
+    // version ("Unable to render this definition") but renders 3.1 documents
+    app.UseSwagger(options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
     app.UseSwaggerUI();
 }
 
