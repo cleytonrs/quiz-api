@@ -3,6 +3,11 @@ using QuizApp.DTOs;
 
 namespace QuizApp.Validators;
 
+public static class QuizLimits
+{
+    public const int MaxQuestionsPerQuiz = 50;
+}
+
 public class CreateQuizRequestValidator : AbstractValidator<CreateQuizRequest>
 {
     public CreateQuizRequestValidator()
@@ -16,7 +21,9 @@ public class CreateQuizRequestValidator : AbstractValidator<CreateQuizRequest>
             .MaximumLength(1000).WithMessage("Description must not exceed 1000 characters.");
 
         RuleFor(x => x.Questions)
-            .NotEmpty().WithMessage("At least one question is required.");
+            .NotEmpty().WithMessage("At least one question is required.")
+            .Must(questions => questions is null || questions.Count <= QuizLimits.MaxQuestionsPerQuiz)
+            .WithMessage($"A quiz must not have more than {QuizLimits.MaxQuestionsPerQuiz} questions.");
 
         RuleForEach(x => x.Questions).SetValidator(new CreateQuestionRequestValidator());
     }
@@ -65,7 +72,9 @@ public class UpdateQuizRequestValidator : AbstractValidator<UpdateQuizRequest>
             .MaximumLength(1000).WithMessage("Description must not exceed 1000 characters.");
 
         RuleFor(x => x.Questions)
-            .NotEmpty().WithMessage("At least one question is required.");
+            .NotEmpty().WithMessage("At least one question is required.")
+            .Must(questions => questions is null || questions.Count <= QuizLimits.MaxQuestionsPerQuiz)
+            .WithMessage($"A quiz must not have more than {QuizLimits.MaxQuestionsPerQuiz} questions.");
 
         RuleForEach(x => x.Questions).SetValidator(new CreateQuestionRequestValidator());
     }
