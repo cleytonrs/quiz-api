@@ -1,13 +1,16 @@
 using System.Text;
+using System.Threading.RateLimiting;
 
 using FluentValidation;
 using FluentValidation.AspNetCore;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
+using QuizApp.Authorization;
 using QuizApp.Data;
 using QuizApp.Middleware;
 using QuizApp.Models;
@@ -35,6 +38,11 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     options.Password.RequireUppercase = false;
     options.Password.RequireLowercase = false;
     options.User.RequireUniqueEmail = true;
+
+    // Temporarily lock an account after repeated failed sign-ins
+    options.Lockout.AllowedForNewUsers = true;
+    options.Lockout.MaxFailedAccessAttempts = 5;
+    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
 })
 .AddEntityFrameworkStores<QuizAppDbContext>()
 .AddDefaultTokenProviders();
@@ -60,8 +68,14 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
+    // Keep the JWT claim names as issued ("sub", "role") instead of mapping them to the long
+    // WS-Federation URIs, so role checks and user id lookups are explicit and predictable.
+    options.MapInboundClaims = false;
     options.TokenValidationParameters = new TokenValidationParameters
     {
+        NameClaimType = "sub",
+        RoleClaimType = "role",
+        ClockSkew = TimeSpan.FromMinutes(1),
         ValidateIssuer = true,
         ValidateAudience = true,
         ValidateLifetime = true,
@@ -72,7 +86,35 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(AppPolicies.AdminOnly, policy => policy.RequireRole(AppRoles.Admin));
+});
+
+// Rate limiting for the authentication endpoints (per client IP): slows down credential
+// stuffing and mass registrations. Rejected requests get 429 Too Many Requests.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(AppPolicies.AuthRateLimit, httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
+// The API runs behind the Azure Container Apps ingress (TLS termination), so the client IP
+// and scheme come from the X-Forwarded-* headers set by the platform.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 // Add FluentValidation
 builder.Services.AddFluentValidationAutoValidation();
@@ -93,10 +135,11 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAngularFrontend", policy =>
     {
+        // Bearer tokens are sent in the Authorization header (no cookies), so credentials
+        // (AllowCredentials) are not needed.
         policy.WithOrigins(allowedOrigins)
             .AllowAnyHeader()
-            .AllowAnyMethod()
-            .AllowCredentials();
+            .AllowAnyMethod();
     });
 });
 
@@ -166,6 +209,14 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup")
     }
 }
 
+// Admin role: created on startup; the user whose e-mail is in Admin__Email (a secret) gets it.
+if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup")
+    || !string.IsNullOrWhiteSpace(app.Configuration["Admin:Email"]))
+{
+    using IServiceScope scope = app.Services.CreateScope();
+    await AdminRoleSeeder.SeedAsync(scope.ServiceProvider, app.Configuration["Admin:Email"]);
+}
+
 // Configure the HTTP request pipeline.
 // Swagger is always on in Development and can be enabled elsewhere with Swagger__Enabled=true.
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
@@ -174,9 +225,21 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders();
+
+// Basic security headers for every API response
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
+
 app.UseHttpsRedirection();
 app.UseCors("AllowAngularFrontend");
 app.UseMiddleware<ExceptionHandlerMiddleware>();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

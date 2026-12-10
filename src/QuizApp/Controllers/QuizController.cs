@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using QuizApp.Authorization;
 using QuizApp.DTOs;
 using QuizApp.Services;
 
@@ -23,14 +24,24 @@ public class QuizController : ControllerBase
         return Ok(quizzes);
     }
 
+    /// <summary>Public view used to play a quiz: never includes the correct answers.</summary>
     [HttpGet("{id}")]
-    public async Task<ActionResult<QuizDetailDto>> GetQuizById(int id)
+    public async Task<ActionResult<QuizPlayDto>> GetQuizById(int id)
+    {
+        var quiz = await _quizService.GetQuizByIdAsync(id);
+        return Ok(quiz.ToPlayDto());
+    }
+
+    /// <summary>Full view (with the answer key) used by administrators to edit a quiz.</summary>
+    [Authorize(Policy = AppPolicies.AdminOnly)]
+    [HttpGet("{id}/admin")]
+    public async Task<ActionResult<QuizDetailDto>> GetQuizForAdmin(int id)
     {
         var quiz = await _quizService.GetQuizByIdAsync(id);
         return Ok(quiz);
     }
 
-    [Authorize]
+    [Authorize(Policy = AppPolicies.AdminOnly)]
     [HttpPost]
     public async Task<ActionResult<QuizDetailDto>> CreateQuiz([FromBody] CreateQuizRequest request)
     {
@@ -38,7 +49,7 @@ public class QuizController : ControllerBase
         return CreatedAtAction(nameof(GetQuizById), new { id = quiz.Id }, quiz);
     }
 
-    [Authorize]
+    [Authorize(Policy = AppPolicies.AdminOnly)]
     [HttpPut("{id}")]
     public async Task<ActionResult<QuizDetailDto>> UpdateQuiz(int id, [FromBody] UpdateQuizRequest request)
     {
@@ -46,7 +57,7 @@ public class QuizController : ControllerBase
         return Ok(quiz);
     }
 
-    [Authorize]
+    [Authorize(Policy = AppPolicies.AdminOnly)]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteQuiz(int id)
     {

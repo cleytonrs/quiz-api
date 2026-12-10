@@ -1,5 +1,8 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
+using QuizApp.Authorization;
 using QuizApp.Controllers;
 using QuizApp.DTOs;
 using QuizApp.Services;
@@ -34,24 +37,86 @@ public class QuizControllerTests
         Assert.Equal(2, returnedQuizzes.Count());
     }
 
-    [Fact]
-    public async Task GetQuizById_ReturnsOkWithQuizDetail()
+    private static QuizDetailDto CreateQuizWithAnswerKey() => new()
     {
-        var quiz = new QuizDetailDto
+        Id = 1,
+        TopicName = "C#",
+        Description = "C# basics",
+        Questions = new List<QuestionDto>
         {
-            Id = 1,
-            TopicName = "C#",
-            Description = "C# basics",
-            Questions = new List<QuestionDto>()
-        };
-        _quizServiceMock.Setup(s => s.GetQuizByIdAsync(1)).ReturnsAsync(quiz);
+            new()
+            {
+                Id = 10,
+                Text = "Value type?",
+                OrderIndex = 0,
+                AnswerOptions = new List<AnswerOptionDto>
+                {
+                    new() { Id = 100, Text = "int", IsCorrect = true },
+                    new() { Id = 101, Text = "string", IsCorrect = false },
+                    new() { Id = 102, Text = "object", IsCorrect = false },
+                    new() { Id = 103, Text = "List<int>", IsCorrect = false }
+                }
+            }
+        }
+    };
+
+    [Fact]
+    public async Task GetQuizById_ReturnsOkWithPlayerView()
+    {
+        _quizServiceMock.Setup(s => s.GetQuizByIdAsync(1)).ReturnsAsync(CreateQuizWithAnswerKey());
 
         var result = await _controller.GetQuizById(1);
 
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
-        var returnedQuiz = Assert.IsType<QuizDetailDto>(okResult.Value);
+        var returnedQuiz = Assert.IsType<QuizPlayDto>(okResult.Value);
         Assert.Equal(1, returnedQuiz.Id);
         Assert.Equal("C#", returnedQuiz.TopicName);
+        Assert.Equal(4, returnedQuiz.Questions[0].AnswerOptions.Count);
+        Assert.Equal("int", returnedQuiz.Questions[0].AnswerOptions[0].Text);
+    }
+
+    [Fact]
+    public void PlayerView_DoesNotExposeTheAnswerKey()
+    {
+        Assert.Null(typeof(PlayAnswerOptionDto).GetProperty("IsCorrect"));
+        Assert.Null(typeof(PlayQuestionDto).GetProperty("IsCorrect"));
+    }
+
+    [Fact]
+    public async Task GetQuizForAdmin_ReturnsFullQuizWithAnswerKey()
+    {
+        _quizServiceMock.Setup(s => s.GetQuizByIdAsync(1)).ReturnsAsync(CreateQuizWithAnswerKey());
+
+        var result = await _controller.GetQuizForAdmin(1);
+
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var returnedQuiz = Assert.IsType<QuizDetailDto>(okResult.Value);
+        Assert.True(returnedQuiz.Questions[0].AnswerOptions[0].IsCorrect);
+    }
+
+    [Theory]
+    [InlineData(nameof(QuizController.GetQuizForAdmin))]
+    [InlineData(nameof(QuizController.CreateQuiz))]
+    [InlineData(nameof(QuizController.UpdateQuiz))]
+    [InlineData(nameof(QuizController.DeleteQuiz))]
+    public void ManagementEndpoints_RequireAdminPolicy(string actionName)
+    {
+        var method = typeof(QuizController).GetMethod(actionName)!;
+
+        var authorize = method.GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorize);
+        Assert.Equal(AppPolicies.AdminOnly, authorize!.Policy);
+    }
+
+    [Theory]
+    [InlineData(nameof(QuizController.GetAllQuizzes))]
+    [InlineData(nameof(QuizController.GetQuizById))]
+    public void PlayerEndpoints_ArePublic(string actionName)
+    {
+        var method = typeof(QuizController).GetMethod(actionName)!;
+
+        Assert.Null(method.GetCustomAttribute<AuthorizeAttribute>());
     }
 
     [Fact]

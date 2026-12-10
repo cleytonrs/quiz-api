@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using QuizApp.Authorization;
 using QuizApp.DTOs;
 using QuizApp.Services;
 
@@ -6,6 +8,7 @@ namespace QuizApp.Controllers;
 
 [ApiController]
 [Route("api/auth")]
+[EnableRateLimiting(AppPolicies.AuthRateLimit)]
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;

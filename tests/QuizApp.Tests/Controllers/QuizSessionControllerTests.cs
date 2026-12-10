@@ -172,4 +172,32 @@ public class QuizSessionControllerTests
         Assert.Equal(nameof(QuizSessionController.GetSessionResult), createdResult.ActionName);
         Assert.Equal(sessionId, createdResult.RouteValues!["sessionId"]);
     }
+
+    [Fact]
+    public async Task SubmitAnswer_ChecksSessionAccessForCurrentUser()
+    {
+        SetupAuthenticatedUser("user-42");
+        var sessionId = Guid.NewGuid();
+        var request = new SubmitAnswerRequest { QuestionId = 1, SelectedAnswerOptionId = 2 };
+        _sessionServiceMock.Setup(s => s.SubmitAnswerAsync(sessionId, request))
+            .ReturnsAsync(new AnswerResultDto { IsCorrect = false, CorrectAnswerOptionId = 3 });
+
+        await _controller.SubmitAnswer(sessionId, request);
+
+        _sessionServiceMock.Verify(s => s.EnsureSessionAccessAsync(sessionId, "user-42"), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetSessionResult_DoesNotReturnResult_WhenAccessIsDenied()
+    {
+        SetupAuthenticatedUser("intruder");
+        var sessionId = Guid.NewGuid();
+        _sessionServiceMock.Setup(s => s.EnsureSessionAccessAsync(sessionId, "intruder"))
+            .ThrowsAsync(new QuizApp.Exceptions.NotFoundException("Session not found"));
+
+        await Assert.ThrowsAsync<QuizApp.Exceptions.NotFoundException>(
+            () => _controller.GetSessionResult(sessionId));
+
+        _sessionServiceMock.Verify(s => s.GetSessionResultAsync(It.IsAny<Guid>()), Times.Never);
+    }
 }

@@ -147,10 +147,11 @@ quiz-api/
 | Method | Route | Description | Auth Required |
 |--------|-------|-------------|---------------|
 | GET | `/api/quizzes` | List all quizzes | No |
-| GET | `/api/quizzes/{id}` | Get quiz details | No |
-| POST | `/api/quizzes` | Create a quiz | Yes |
-| PUT | `/api/quizzes/{id}` | Update a quiz | Yes |
-| DELETE | `/api/quizzes/{id}` | Delete a quiz | Yes |
+| GET | `/api/quizzes/{id}` | Get a quiz to play (no answer key) | No |
+| GET | `/api/quizzes/{id}/admin` | Get a quiz with its answer key (for editing) | Admin |
+| POST | `/api/quizzes` | Create a quiz | Admin |
+| PUT | `/api/quizzes/{id}` | Update a quiz | Admin |
+| DELETE | `/api/quizzes/{id}` | Delete a quiz | Admin |
 
 ### Quiz Sessions
 
@@ -170,7 +171,7 @@ quiz-api/
 ## Features
 
 - **Authentication & Registration** — JWT with Identity, minimum 8-character password
-- **Quiz CRUD** — Create, read, update, and delete quizzes (protected by authentication)
+- **Quiz CRUD** — Create, read, update, and delete quizzes (restricted to the Admin role)
 - **Quiz Sessions** — Start, submit answers, complete with result calculation
 - **Result Calculation** — Correct answer count, elapsed time, pass/fail determination (≥70%)
 - **Guest Access** — Users can take quizzes without creating an account
@@ -178,6 +179,31 @@ quiz-api/
 - **Validation** — Each question must have exactly 4 options with exactly 1 correct
 - **Error Handling** — Global middleware with consistent JSON error responses
 - **Duplicate Prevention** — Cannot answer the same question twice in a session
+
+## Security
+
+- **Answer key never leaves the server for players** — `GET /api/quizzes/{id}` returns a player
+  view without `isCorrect`; the full quiz is only available to admins.
+- **Role-based authorization** — quiz management requires the `Admin` role (`AdminOnly` policy).
+  The admin is the user whose e-mail is configured in `Admin__Email`, supplied as a secret
+  (GitHub secret `ADMIN_EMAIL` → Container Apps secret), never committed to the repository.
+- **JWT** — HMAC-SHA256, issuer/audience/lifetime validation, 1-minute clock skew, role claims;
+  the API refuses to start outside Development with the default signing key.
+- **Brute-force protection** — account lockout (5 failed attempts → 15 minutes) and rate limiting
+  on `/api/auth/*` (10 requests/minute per client IP, `429 Too Many Requests`).
+- **No account enumeration** — registration returns the same generic error whether or not the
+  e-mail already exists; login returns the same error for unknown e-mail and wrong password.
+- **Session ownership** — sessions started by a signed-in user can only be answered, completed and
+  read by that user (others get `404`); answers must belong to the quiz of the session.
+- **Input limits** — FluentValidation with maximum lengths, up to 50 questions per quiz and
+  passwords up to 128 characters.
+- **Hardening** — CORS restricted to the front-end origin (no credentials), security headers
+  (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), non-root container,
+  errors without internal details.
+- **Passwordless database (optional)** — [`deploy/azure-sql-passwordless.sh`](deploy/azure-sql-passwordless.sh)
+  switches the connection to the Container App's managed identity and disables SQL authentication.
+- **Supply chain** — Dependabot (NuGet, Docker, GitHub Actions), CodeQL code scanning, actions
+  pinned to commit SHAs and least-privilege workflow permissions.
 
 ## Correctness Properties (Property-Based Tests)
 
@@ -208,7 +234,7 @@ The front end ([quiz-web](https://github.com/cleytonrs/quiz-web)) runs on **Azur
 - **Infrastructure:** [`deploy/azure-setup.sh`](deploy/azure-setup.sh) creates every resource from Azure Cloud Shell.
 - **Production configuration** comes from environment variables / Container Apps secrets:
   `ConnectionStrings__DefaultConnection`, `Jwt__Key`, `Cors__FrontendUrl`,
-  `Database__MigrateOnStartup`, `Database__SeedSampleData` and `Swagger__Enabled`.
+  `Database__MigrateOnStartup`, `Database__SeedSampleData`, `Swagger__Enabled` and `Admin__Email`.
 - `GET /health` is a liveness endpoint that does not touch the database, so health probes
   don't keep the serverless database awake.
 

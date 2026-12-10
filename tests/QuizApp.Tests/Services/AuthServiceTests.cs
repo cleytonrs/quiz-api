@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -54,7 +55,7 @@ public class AuthServiceTests
     }
 
     [Fact]
-    public async Task RegisterAsync_Should_Throw_ConflictException_When_Email_Exists()
+    public async Task RegisterAsync_Should_Not_Reveal_That_Email_Exists()
     {
         var request = new RegisterRequest { Email = "existing@example.com", Password = "password123" };
         var existingUser = new ApplicationUser { Email = "existing@example.com", UserName = "existing@example.com" };
@@ -62,11 +63,76 @@ public class AuthServiceTests
         _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email))
             .ReturnsAsync(existingUser);
 
-        var exception = await Assert.ThrowsAsync<ConflictException>(
+        var exception = await Assert.ThrowsAsync<Exceptions.ValidationException>(
             () => _authService.RegisterAsync(request));
 
-        Assert.Equal("Email is already in use", exception.Message);
-        Assert.Equal(409, exception.StatusCode);
+        // Generic 400 instead of 409 "Email is already in use" (prevents account enumeration)
+        Assert.Equal(400, exception.StatusCode);
+        Assert.Equal("Registration failed", exception.Message);
+        Assert.Contains(AuthService.RegistrationFailedDetail, exception.Details);
+        Assert.DoesNotContain(exception.Details, d => d.Contains("in use", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_Should_Mask_Identity_Duplicate_Email_Error()
+    {
+        var request = new RegisterRequest { Email = "test@example.com", Password = "password123" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email))
+            .ReturnsAsync((ApplicationUser?)null);
+        _userManagerMock.Setup(x => x.CreateAsync(It.IsAny<ApplicationUser>(), request.Password))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError
+            {
+                Code = "DuplicateEmail",
+                Description = "Email 'test@example.com' is already taken."
+            }));
+
+        var exception = await Assert.ThrowsAsync<Exceptions.ValidationException>(
+            () => _authService.RegisterAsync(request));
+
+        Assert.Equal(new[] { AuthService.RegistrationFailedDetail }, exception.Details);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_Should_Grant_Admin_Role_To_Configured_Admin_Email()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "Jwt:Key", "TestKeyThatIsLongEnoughForHmacSha256Algorithm123!" },
+                { "Admin:Email", "admin@example.com" }
+            })
+            .Build();
+        var service = new AuthService(_userManagerMock.Object, config);
+        var request = new RegisterRequest { Email = "Admin@Example.com", Password = "password123" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email))
+            .ReturnsAsync((ApplicationUser?)null);
+        _userManagerMock.Setup(x => x.CreateAsync(It.IsAny<ApplicationUser>(), request.Password))
+            .ReturnsAsync(IdentityResult.Success);
+        _userManagerMock.Setup(x => x.IsInRoleAsync(It.IsAny<ApplicationUser>(), "Admin"))
+            .ReturnsAsync(false);
+        _userManagerMock.Setup(x => x.AddToRoleAsync(It.IsAny<ApplicationUser>(), "Admin"))
+            .ReturnsAsync(IdentityResult.Success);
+
+        await service.RegisterAsync(request);
+
+        _userManagerMock.Verify(x => x.AddToRoleAsync(It.IsAny<ApplicationUser>(), "Admin"), Times.Once);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_Should_Not_Grant_Admin_Role_To_Other_Users()
+    {
+        var request = new RegisterRequest { Email = "user@example.com", Password = "password123" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email))
+            .ReturnsAsync((ApplicationUser?)null);
+        _userManagerMock.Setup(x => x.CreateAsync(It.IsAny<ApplicationUser>(), request.Password))
+            .ReturnsAsync(IdentityResult.Success);
+
+        await _authService.RegisterAsync(request);
+
+        _userManagerMock.Verify(x => x.AddToRoleAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -163,5 +229,84 @@ public class AuthServiceTests
         // Both should return the same generic message
         Assert.Equal(wrongEmailException.Message, wrongPasswordException.Message);
         Assert.Equal("Invalid email or password", wrongEmailException.Message);
+    }
+
+    [Fact]
+    public async Task LoginAsync_Should_Include_Role_Claims_In_Token()
+    {
+        var request = new LoginRequest { Email = "admin@example.com", Password = "password123" };
+        var user = new ApplicationUser { Id = "admin-id", Email = "admin@example.com", UserName = "admin@example.com" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email)).ReturnsAsync(user);
+        _userManagerMock.Setup(x => x.CheckPasswordAsync(user, request.Password)).ReturnsAsync(true);
+        _userManagerMock.Setup(x => x.GetRolesAsync(user)).ReturnsAsync(new List<string> { "Admin" });
+
+        var result = await _authService.LoginAsync(request);
+
+        var token = new JwtSecurityTokenHandler().ReadJwtToken(result.Token);
+        Assert.Contains(token.Claims, c => c.Type == "role" && c.Value == "Admin");
+        Assert.Contains(token.Claims, c => c.Type == JwtRegisteredClaimNames.Sub && c.Value == "admin-id");
+    }
+
+    [Fact]
+    public async Task LoginAsync_Should_Not_Include_Role_Claim_For_Regular_User()
+    {
+        var request = new LoginRequest { Email = "test@example.com", Password = "password123" };
+        var user = new ApplicationUser { Id = "user-id-1", Email = "test@example.com", UserName = "test@example.com" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email)).ReturnsAsync(user);
+        _userManagerMock.Setup(x => x.CheckPasswordAsync(user, request.Password)).ReturnsAsync(true);
+        _userManagerMock.Setup(x => x.GetRolesAsync(user)).ReturnsAsync(new List<string>());
+
+        var result = await _authService.LoginAsync(request);
+
+        var token = new JwtSecurityTokenHandler().ReadJwtToken(result.Token);
+        Assert.DoesNotContain(token.Claims, c => c.Type == "role");
+    }
+
+    [Fact]
+    public async Task LoginAsync_Should_Record_Failed_Attempt_When_Password_Is_Wrong()
+    {
+        var request = new LoginRequest { Email = "test@example.com", Password = "wrongpassword" };
+        var user = new ApplicationUser { Id = "user-id-1", Email = "test@example.com", UserName = "test@example.com" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email)).ReturnsAsync(user);
+        _userManagerMock.Setup(x => x.CheckPasswordAsync(user, request.Password)).ReturnsAsync(false);
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _authService.LoginAsync(request));
+
+        _userManagerMock.Verify(x => x.AccessFailedAsync(user), Times.Once);
+        _userManagerMock.Verify(x => x.ResetAccessFailedCountAsync(user), Times.Never);
+    }
+
+    [Fact]
+    public async Task LoginAsync_Should_Reset_Failed_Attempts_On_Success()
+    {
+        var request = new LoginRequest { Email = "test@example.com", Password = "password123" };
+        var user = new ApplicationUser { Id = "user-id-1", Email = "test@example.com", UserName = "test@example.com" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email)).ReturnsAsync(user);
+        _userManagerMock.Setup(x => x.CheckPasswordAsync(user, request.Password)).ReturnsAsync(true);
+
+        await _authService.LoginAsync(request);
+
+        _userManagerMock.Verify(x => x.ResetAccessFailedCountAsync(user), Times.Once);
+    }
+
+    [Fact]
+    public async Task LoginAsync_Should_Return_429_When_Account_Is_Locked_Out()
+    {
+        var request = new LoginRequest { Email = "test@example.com", Password = "password123" };
+        var user = new ApplicationUser { Id = "user-id-1", Email = "test@example.com", UserName = "test@example.com" };
+
+        _userManagerMock.Setup(x => x.FindByEmailAsync(request.Email)).ReturnsAsync(user);
+        _userManagerMock.Setup(x => x.IsLockedOutAsync(user)).ReturnsAsync(true);
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => _authService.LoginAsync(request));
+
+        Assert.Equal(429, exception.StatusCode);
+        Assert.Equal(AuthService.LockedOutMessage, exception.Message);
+        // The password is not even checked while the account is locked
+        _userManagerMock.Verify(x => x.CheckPasswordAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()), Times.Never);
     }
 }

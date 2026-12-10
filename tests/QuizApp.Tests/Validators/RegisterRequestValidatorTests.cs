@@ -56,4 +56,12 @@ public class RegisterRequestValidatorTests
         var result = _validator.TestValidate(request);
         result.ShouldNotHaveValidationErrorFor(x => x.Password);
     }
+
+    [Fact]
+    public void Should_Fail_When_Password_Exceeds_128_Characters()
+    {
+        var request = new RegisterRequest { Email = "test@example.com", Password = new string('a', 129) };
+        var result = _validator.TestValidate(request);
+        result.ShouldHaveValidationErrorFor(x => x.Password);
+    }
 }

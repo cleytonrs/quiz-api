@@ -67,8 +67,12 @@ public class QuizSessionService : IQuizSessionService
             throw new ConflictException("Question already answered");
         }
 
+        // The question must belong to the quiz of this session; otherwise answers from other
+        // quizzes could be submitted to inflate the score.
         var correctOption = await _context.AnswerOptions
-            .Where(a => a.QuestionId == request.QuestionId && a.IsCorrect)
+            .Where(a => a.QuestionId == request.QuestionId
+                        && a.IsCorrect
+                        && a.Question.QuizId == session.QuizId)
             .FirstOrDefaultAsync();
 
         if (correctOption is null)
@@ -168,5 +172,23 @@ public class QuizSessionService : IQuizSessionService
             ElapsedTimeSeconds = elapsedTimeSeconds,
             CompletedAt = session.CompletedAt.Value
         };
+    }
+
+    public async Task EnsureSessionAccessAsync(Guid sessionId, string? userId)
+    {
+        var session = await _context.QuizSessions
+            .Where(s => s.Id == sessionId)
+            .Select(s => new { s.UserId })
+            .FirstOrDefaultAsync();
+
+        if (session is null)
+        {
+            throw new NotFoundException("Session not found");
+        }
+
+        if (session.UserId is not null && session.UserId != userId)
+        {
+            throw new NotFoundException("Session not found");
+        }
     }
 }
